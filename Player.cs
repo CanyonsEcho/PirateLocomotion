@@ -134,9 +134,22 @@ namespace GorillaLocomotion
 
             _instance = this;
             InitializeValues();
-            if (syncFixedTimestep)
+            if (ShouldSyncTimestep)
             {
                 SyncFixedTimestep();
+            }
+        }
+
+        // never retune global physics on a headless dedicated server (no XR display, shared simulation)
+        private bool ShouldSyncTimestep
+        {
+            get
+            {
+#if UNITY_SERVER
+                return false;
+#else
+                return syncFixedTimestep && !Application.isBatchMode;
+#endif
             }
         }
 
@@ -290,7 +303,7 @@ namespace GorillaLocomotion
 
         private void Update()
         {
-            if (syncFixedTimestep && !syncedToXRRefreshRate && Time.unscaledTime >= nextRefreshRateCheckTime)
+            if (ShouldSyncTimestep && !syncedToXRRefreshRate && Time.unscaledTime >= nextRefreshRateCheckTime)
             {
                 nextRefreshRateCheckTime = Time.unscaledTime + 1f;
                 SyncFixedTimestep();
@@ -431,7 +444,8 @@ namespace GorillaLocomotion
             bool hadPass1Collision = leftHandColliding || rightHandColliding;
             float effectiveSlip = 0.001f;
             Vector3 retainedSlideVelocity = Vector3.zero;
-            if (hadPass1Collision)
+            // disableMovement: hands still rest on surfaces, but they can't push, stop or slide the body
+            if (hadPass1Collision && !disableMovement)
             {
                 Vector3 contactNormal;
                 if (leftHandColliding && rightHandColliding)
@@ -475,6 +489,11 @@ namespace GorillaLocomotion
             else
             {
                 rigidBodyMovement = firstIterationLeftHand + firstIterationRightHand;
+            }
+
+            if (disableMovement)
+            {
+                rigidBodyMovement = Vector3.zero;
             }
 
             // check valid head movement
@@ -982,7 +1001,15 @@ namespace GorillaLocomotion
 
             if (collisionAudioSource == null)
             {
-                collisionAudioSource = gameObject.GetComponent<AudioSource>() ?? gameObject.AddComponent<AudioSource>();
+                // explicit Unity null checks: '??' skips Unity's overloaded null and can return a destroyed/fake-null component
+                collisionAudioSource = GetComponent<AudioSource>();
+                if (collisionAudioSource == null)
+                {
+                    collisionAudioSource = gameObject.AddComponent<AudioSource>();
+                }
+
+                if (leftHand) leftHandAudioSource = collisionAudioSource;
+                else rightHandAudioSource = collisionAudioSource;
             }
 
             AudioClip clipToPlay = found != null && found.audioClip != null ? found.audioClip : defaultHitSound;
